@@ -31,6 +31,14 @@ class ForkpointMismatch(AssertionError):
     """Raised in strict mode when a call does not match the recording."""
 
 
+_MISMATCH_HELP = """What to do next:
+  - the change is intended: record the run again (mode="record" or FORKPOINT_MODE=record),
+    then re-run `forkpoint export-test` if this is an exported test
+  - the change is not intended: the diff above is the regression; fix the code
+  - the field differs on every run (ids, timestamps): leave it out of matching with
+    ignore=["body.some.field"], or use forkpoint.now() / forkpoint.uuid4()"""
+
+
 def current() -> Optional["Session"]:
     return _current
 
@@ -81,7 +89,8 @@ def load_cassette(path: Any) -> tuple[dict, list[dict], Optional[dict]]:
             elif kind == "result":
                 result = row
     if header.get("forkpoint", FORMAT) > FORMAT:
-        raise ValueError(f"{path}: cassette format {header['forkpoint']} is newer than this forkpoint")
+        raise ValueError(f"{path}: cassette format {header['forkpoint']} is newer than this forkpoint "
+                         f"understands (format {FORMAT}); upgrade forkpoint or record the run again")
     steps.sort(key=lambda s: s["n"])
     return header, steps, result
 
@@ -126,7 +135,9 @@ class Session:
         elif mode == "strict":
             mode = "replay"
         if mode == "replay" and not exists:
-            raise FileNotFoundError(f"forkpoint: no cassette to replay at {self.path}")
+            raise FileNotFoundError(
+                f"no cassette to replay at {self.path}. Record one first: run once with "
+                'mode="auto" (the default) or mode="record"; strict and replay modes never record')
         self.mode = mode
         self.fork_from, self.update, self.quiet, self.ignore = fork_from, update, quiet, tuple(ignore)
         self.entry = entry
@@ -143,6 +154,7 @@ class Session:
         self._hashes: dict[int, str] = {}
         self._used: set[int] = set()
         self._fh = None
+        self._mismatch: Optional[ForkpointMismatch] = None
         if mode == "record":
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self._fh = open(self.path, "w", encoding="utf-8", newline="\n")
@@ -191,6 +203,8 @@ class Session:
         """Start a step. If the returned call has a `hit`, serve that instead of going live."""
         key = f"{_agent.get()}|{_call_site()}|{kind}:{name}"
         with self._lock:
+            if self._mismatch is not None:  # an SDK retrying the call must not move the step count
+                raise self._mismatch
             self._n += 1
             n = self._n
             hit = None
@@ -226,7 +240,9 @@ class Session:
             recorded, reason, diff = None, "call is not in the recording", [f"key: {key}"]
         where = f" (recorded step {recorded})" if recorded not in (None, n) else ""
         if self.strict:
-            raise ForkpointMismatch("\n  ".join([f"step {n}{where}: {reason}"] + diff))
+            self._mismatch = ForkpointMismatch(
+                "\n  ".join([f"step {n}{where}: {reason}"] + diff) + "\n" + _MISMATCH_HELP)
+            raise self._mismatch
         self.forked_at, self.fork_reason, self.fork_diff = n, reason, diff
         self._say(f"step {n:>2}  FORK{where}: {reason} - live from here")
         for line in diff:
@@ -282,7 +298,9 @@ def session(path: Any, *, mode: Optional[str] = None, fork_from: Optional[int] =
     """
     global _current
     if _current is not None:
-        raise RuntimeError("forkpoint: a session is already active in this process")
+        raise RuntimeError("forkpoint: a session is already active in this process. Sessions do not "
+                           "nest: close the outer one first, or use forkpoint.agent(name) inside it "
+                           "to give a sub-agent its own step sequence")
     from ._patch import install
 
     install()

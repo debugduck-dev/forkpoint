@@ -1,0 +1,42 @@
+name: Bug report
+description: Something recorded, replayed or forked wrongly
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please do not paste API keys, and check cassette excerpts for private prompt content before sharing them.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: The smallest script that shows it. `forkpoint.testing.FakeLLM` lets you reproduce without a key.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: forkpoint output
+      description: The `[forkpoint] step ...` lines from stderr and any traceback.
+      render: text
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: forkpoint, Python, openai and/or anthropic SDK, operating system
+      placeholder: forkpoint 0.1.0, Python 3.12, openai 3.65.0, Windows 11
+    validations:
+      required: true
+  - type: dropdown
+    id: shape
+    attributes:
+      label: Call style involved
+      multiple: true
+      options: [sync, async, streaming, parallel calls, "@forkpoint.tool", exported test, CLI]

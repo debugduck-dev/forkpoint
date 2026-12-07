@@ -38,16 +38,41 @@ def install() -> None:
 def _patch_request(cls: type, sdk: str, is_async: bool) -> None:
     original = cls.request
 
-    @functools.wraps(original)
-    def request(self, *args, **kwargs):
+    def wrap_send(self):
         http = self._client
         if not getattr(http, "_forkpoint_wrapped", False):
             http.send = (_async_send if is_async else _sync_send)(http.send, sdk)
             http._forkpoint_wrapped = True
-        return original(self, *args, **kwargs)
+
+    if is_async:
+        @functools.wraps(original)
+        async def request(self, *args, **kwargs):
+            wrap_send(self)
+            try:
+                return await original(self, *args, **kwargs)
+            except Exception as exc:
+                _unwrap_mismatch(exc)
+                raise
+    else:
+        @functools.wraps(original)
+        def request(self, *args, **kwargs):
+            wrap_send(self)
+            try:
+                return original(self, *args, **kwargs)
+            except Exception as exc:
+                _unwrap_mismatch(exc)
+                raise
 
     cls.request = request
     cls._forkpoint_patched = True
+
+
+def _unwrap_mismatch(exc: BaseException) -> None:
+    """Older SDK releases catch every exception from `send` and re-raise it as their own
+    connection error; a strict-mode mismatch must reach the caller as itself."""
+    cause = exc.__cause__
+    if isinstance(cause, _session.ForkpointMismatch) and not isinstance(exc, _session.ForkpointMismatch):
+        raise cause from None
 
 
 def _sync_send(send, sdk):
