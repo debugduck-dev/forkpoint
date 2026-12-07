@@ -1,16 +1,16 @@
 # forkpoint
 
+[![PyPI](https://img.shields.io/pypi/v/forkpoint.svg)](https://pypi.org/project/forkpoint/)
 [![CI](https://github.com/debugduck-dev/forkpoint/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/debugduck-dev/forkpoint/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14%20%7C%203.15-blue.svg)](pyproject.toml)
 
 Record an AI agent run. Re-run it and every step is served from the recording for $0, up
 to the first step whose request changed. From there the run goes live. Any recording can
-also be exported as an offline pytest. Install it from GitHub for now;
-`pip install forkpoint` will work once it is on PyPI.
+also be exported as an offline pytest.
 
 ```
-pip install git+https://github.com/debugduck-dev/forkpoint
+pip install forkpoint
 ```
 
 You fix a bug at step 7 of a 10-step agent. Normally you pay for steps 1-6 again, and wait
