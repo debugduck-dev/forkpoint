@@ -1,4 +1,4 @@
-"""Regenerate docs/demo.svg, the image at the top of the README.
+"""Regenerate docs/demo.svg, a picture of the demo's output.
 
     pip install -e ".[dev,docs]"
     python examples/make_demo_svg.py

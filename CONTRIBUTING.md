@@ -24,8 +24,6 @@ The suite is fully offline: the SDKs are real, the HTTP transport under them is
 - If you raise an SDK floor, change it in `pyproject.toml` only; the `oldest-sdks` CI job
   reads it from there. Mention it in `CHANGELOG.md`.
 - A `CHANGELOG.md` entry for anything a user would notice.
-- If the output of `examples/demo.py --fixed` changes, regenerate the README image:
-  `pip install -e ".[dev,docs]" && python examples/make_demo_svg.py`.
 
 ## Keys and cassettes
 
@@ -33,7 +31,8 @@ The suite is fully offline: the SDKs are real, the HTTP transport under them is
 - Cassettes contain prompts and model outputs in plain text. The only one in this repo is
   `examples/cassettes/trip_broken.jsonl`, recorded against the fake model. Do not add
   cassettes from real runs.
-- `python examples/real_check.py` checks forkpoint against the real APIs with your own key.
+- `python examples/real_check.py` checks forkpoint against the real APIs with your own key,
+  or for free against a local Ollama server (see the README).
   It records into a temporary directory and deletes it afterwards. `--fake` runs the same
   checklist with no key.
 
