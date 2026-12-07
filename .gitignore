@@ -1,9 +1,23 @@
 .venv/
+venv/
 __pycache__/
 *.pyc
 .pytest_cache/
 dist/
 build/
 *.egg-info/
+
+# secrets
+.env
+.env.*
+!.env.example
+
+# stray cassettes from real runs: they hold your prompts and model outputs.
+# The one committed sample lives in examples/cassettes/.
 *.prev.jsonl
 *.forkpoint.jsonl
+/runs/
+/cassettes/
+/*.jsonl
+test_*_replay.py
+!examples/test_trip_broken_replay.py

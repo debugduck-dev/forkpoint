@@ -59,11 +59,17 @@ def main(argv: Optional[list] = None) -> int:
         elif args.command == "show":
             _show(args.cassette)
         else:
+            if not Path(args.script).is_file():
+                raise FileNotFoundError(f"no such script: {args.script}")
             cassette = args.cassette or str(Path(args.script).with_suffix(".forkpoint.jsonl"))
             sys.argv = [args.script] + args.args
             sys.path.insert(0, str(Path(args.script).resolve().parent))
             with session(cassette, mode=args.mode, fork_from=args.fork_from):
                 runpy.run_path(args.script, run_name="__main__")
+    except json.JSONDecodeError as exc:
+        print(f"forkpoint: {args.cassette or 'the cassette'} is not a forkpoint cassette "
+              f"(invalid JSON: {exc})", file=sys.stderr)
+        return 1
     except (ValueError, FileNotFoundError) as exc:
         print(f"forkpoint: {exc}", file=sys.stderr)
         return 1

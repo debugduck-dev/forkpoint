@@ -443,3 +443,140 @@ def test_demo_replays_six_steps_then_forks_at_seven():
     assert "step  7  FORK: request changed" in done.stderr and "kwargs.nights: 1 -> 3" in done.stderr
     assert "over your $400 limit" in done.stdout
     assert (ROOT / "examples" / "cassettes" / "trip_broken.jsonl").read_bytes() == before
+
+
+# -- command line: run and show ------------------------------------------------------
+
+SCRIPT = """
+    import sys
+    import forkpoint
+    from forkpoint.testing import FakeLLM
+
+    @forkpoint.tool
+    def double(n):
+        return n * 2
+
+    fake = FakeLLM(lambda body: "re: " + body["messages"][-1]["content"])
+    client = fake.client()
+    for word in sys.argv[1:]:
+        reply = client.chat.completions.create(model="m", messages=[{"role": "user", "content": word}])
+        print(reply.choices[0].message.content, double(len(word)))
+    print("argv", sys.argv, "name", __name__, "calls", fake.calls)
+"""
+
+
+def cli(*args, cwd):
+    return run_python("-m", "forkpoint.cli", *args, cwd=cwd)
+
+
+def test_cli_run_records_then_replays_then_forks(tmp_path):
+    (tmp_path / "job.py").write_text(textwrap.dedent(SCRIPT))
+    default = tmp_path / "job.forkpoint.jsonl"
+
+    done = cli("run", "job.py", "alpha", "beta", cwd=tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert "re: alpha 10" in done.stdout and "calls 2" in done.stdout
+    assert "argv ['job.py', 'alpha', 'beta'] name __main__" in done.stdout
+    assert "recorded 4 step(s)" in done.stderr and len(steps(default)) == 4
+
+    done = cli("run", "job.py", "alpha", "beta", cwd=tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert "calls 0" in done.stdout and "4 step(s) replayed for $0, 0 live, no fork" in done.stderr
+
+    done = cli("run", "--fork-from", "3", "job.py", "alpha", "beta", cwd=tmp_path)
+    assert "calls 1" in done.stdout and "forked at step 3" in done.stderr
+
+    done = cli("run", "--mode", "strict", "job.py", "alpha", "gamma", cwd=tmp_path)
+    assert done.returncode != 0 and "calls" not in done.stdout
+    assert "ForkpointMismatch" in done.stderr and "What to do next" in done.stderr
+
+    done = cli("run", "job.py", "alpha", "gamma", cwd=tmp_path)  # auto mode: fork and update
+    assert done.returncode == 0 and "calls 1" in done.stdout
+    assert "step  3  FORK" in done.stderr and "cassette updated" in done.stderr
+    assert (tmp_path / "job.forkpoint.prev.jsonl").exists()
+
+
+def test_cli_run_cassette_option_and_errors(tmp_path):
+    (tmp_path / "job.py").write_text(textwrap.dedent(SCRIPT))
+    done = cli("run", "--cassette", "runs/custom.jsonl", "job.py", "one", cwd=tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert len(steps(tmp_path / "runs" / "custom.jsonl")) == 2
+    assert not (tmp_path / "job.forkpoint.jsonl").exists()
+
+    done = cli("run", "missing.py", cwd=tmp_path)
+    assert done.returncode == 1 and "no such script: missing.py" in done.stderr
+    assert not (tmp_path / "missing.forkpoint.jsonl").exists()
+
+    done = cli("run", "--mode", "replay", "--cassette", "nope.jsonl", "job.py", cwd=tmp_path)
+    assert done.returncode == 1 and "no cassette to replay" in done.stderr and "Record one first" in done.stderr
+
+
+def test_cli_show(tmp_path, cassette):
+    @forkpoint.tool
+    def lookup(city):
+        return {"city": city, "temp_c": 21}
+
+    @forkpoint.tool
+    def explode():
+        raise KeyError("boom")
+
+    @forkpoint.replayable(cassette, quiet=True)
+    def agent(city):
+        chat(FakeLLM(echo).client(), "weather in " + city)
+        lookup(city)
+        with pytest.raises(KeyError):
+            explode()
+        return "sunny"
+
+    agent("Lisbon")
+    done = cli("show", str(cassette), cwd=tmp_path)
+    assert done.returncode == 0, done.stderr
+    lines = done.stdout.splitlines()
+    assert lines[0].startswith("entry: ") and lines[0].endswith("agent")
+    assert "llm" in lines[1] and "openai POST /v1/chat/completions" in lines[1] and "HTTP 200" in lines[1]
+    assert "tool" in lines[2] and "lookup" in lines[2] and '"temp_c": 21' in lines[2]
+    assert "explode" in lines[3] and "raised KeyError" in lines[3]
+    assert lines[4] == 'result: {"value": "sunny"}'
+
+    done = cli("show", "nope.jsonl", cwd=tmp_path)
+    assert done.returncode == 1 and done.stderr.startswith("forkpoint: ")
+    (tmp_path / "junk.jsonl").write_text("not json\n")
+    done = cli("show", "junk.jsonl", cwd=tmp_path)
+    assert done.returncode == 1 and "not a forkpoint cassette" in done.stderr
+
+
+def test_mismatch_message_says_what_to_do(cassette):
+    client = FakeLLM(echo).client()
+    with forkpoint.session(cassette, quiet=True):
+        chat(client, "a")
+    with pytest.raises(forkpoint.ForkpointMismatch) as raised:
+        with forkpoint.session(cassette, mode="strict", quiet=True):
+            chat(client, "b")
+    message = str(raised.value)
+    assert message.startswith("step 1: request changed") and "'a' -> 'b'" in message
+    assert 'mode="record"' in message and "ignore=" in message
+
+
+# -- the real-API check script, on the fake transport ---------------------------------
+
+
+def test_real_check_fake_mode_passes_end_to_end(tmp_path):
+    before = sorted(p.name for p in (ROOT / "examples").rglob("*.jsonl"))
+    done = run_python(str(ROOT / "examples" / "real_check.py"), "--fake", cwd=tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout.count("  PASS  ") == 8 and "FAIL" not in done.stdout
+    for sdk in ("openai", "anthropic"):
+        assert f"PASS  {sdk}: replay makes zero live calls" in done.stdout
+        assert f"PASS  {sdk}: a changed request forks at step 3" in done.stdout
+    assert "PASS: all checks passed" in done.stdout
+    assert not list(tmp_path.iterdir()), "nothing is written to the working directory"
+    assert sorted(p.name for p in (ROOT / "examples").rglob("*.jsonl")) == before
+
+
+def test_real_check_without_keys_explains_itself(tmp_path, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    done = run_python(str(ROOT / "examples" / "real_check.py"), cwd=tmp_path)
+    assert done.returncode == 2 and done.stdout == ""
+    assert "OPENAI_API_KEY is not set" in done.stderr and "ANTHROPIC_API_KEY is not set" in done.stderr
+    assert "--fake" in done.stderr
