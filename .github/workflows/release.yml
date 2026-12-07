@@ -29,7 +29,7 @@ jobs:
         env:
           TAG: ${{ github.event.release.tag_name }}
         run: |
-          version="$(ls dist/*.whl | sed -E 's/.*forkpoint-([^-]+)-.*//')"
+          version="$(ls dist/*.whl | sed -E 's/.*forkpoint-([^-]+)-.*/\1/')"
           if [ "${TAG#v}" != "$version" ]; then
             echo "::error::release tag $TAG does not match package version $version"
             exit 1
