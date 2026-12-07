@@ -127,10 +127,27 @@ environment. `forkpoint show run.jsonl` lists a cassette's steps.
 - The hook relies on the SDKs' internal `_base_client` request path. CI tests the oldest
   supported releases (`openai` 1.0, `anthropic` 0.30) and, weekly, the newest, so upstream
   changes show up there first, but a future SDK release can still break recording.
-- Checked against the real APIs only by hand (`python examples/real_check.py`, which needs
-  your own key and costs a fraction of a cent); CI is fully offline.
+- **Not yet run against OpenAI's or Anthropic's hosted APIs.** It has been checked end to end
+  through the real SDKs over real HTTP against a local compatible server (Ollama 0.40.21,
+  `smollm2:135m`) on 2026-12-07: the OpenAI SDK 3.65.0, and the Anthropic SDK 2.17.0 against
+  Ollama's Anthropic-compatible endpoint, with sync and streamed calls. CI is fully offline.
 - Cassettes contain your prompts and model outputs in plain text. Scrubbing covers
   credentials, not personal data in the content: review before committing one.
+
+### Check it yourself for free
+
+`examples/real_check.py` records, replays and forks a short run, then checks the cassettes
+for your key. With [Ollama](https://ollama.com) running, no account or paid key is needed
+(bash; in PowerShell set the two variables with `$env:NAME="..."`):
+
+```
+ollama pull smollm2:135m
+OPENAI_BASE_URL=http://localhost:11434/v1 OPENAI_API_KEY=sk-local-not-a-real-key   python examples/real_check.py --openai-model smollm2:135m
+```
+
+For the Anthropic SDK, set `ANTHROPIC_BASE_URL=http://localhost:11434` and `ANTHROPIC_API_KEY`
+the same way and pass `--anthropic-model smollm2:135m`. Without the base URLs the script
+calls the hosted APIs with your own keys, for a fraction of a cent.
 
 ## Development
 

@@ -564,7 +564,7 @@ def test_real_check_fake_mode_passes_end_to_end(tmp_path):
     before = sorted(p.name for p in (ROOT / "examples").rglob("*.jsonl"))
     done = run_python(str(ROOT / "examples" / "real_check.py"), "--fake", cwd=tmp_path)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert done.stdout.count("  PASS  ") == 8 and "FAIL" not in done.stdout
+    assert done.stdout.count("  PASS  ") == 10 and "FAIL" not in done.stdout
     for sdk in ("openai", "anthropic"):
         assert f"PASS  {sdk}: replay makes zero live calls" in done.stdout
         assert f"PASS  {sdk}: a changed request forks at step 3" in done.stdout

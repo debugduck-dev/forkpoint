@@ -5,11 +5,14 @@
     python examples/real_check.py --fake   same checks on a scripted fake model: no key, $0
 
 For each provider it records a 4-step run (LLM, tool, LLM, LLM) into a temporary directory
-outside this repo, then:
+outside this repo (step 4 is a streamed call), then:
 
   1. replays it and checks that nothing reached the network,
   2. changes the request of step 3 and checks that the run forks exactly there,
   3. checks that the cassettes contain neither the API key nor an unscrubbed auth header.
+
+OPENAI_BASE_URL / ANTHROPIC_BASE_URL point it at a compatible server instead, such as a local
+Ollama (see the README).
 
 Run it in your own terminal. Your key is read from the environment by the SDK and is never
 printed, written to disk or passed anywhere else.
@@ -69,20 +72,39 @@ class Probe:
     def _on_request(self, request) -> None:
         self.live_calls += 1
 
-    def ask(self, prompt: str) -> str:
+    def ask(self, prompt: str, stream: bool = False) -> str:
         before = self.live_calls
         messages = [{"role": "user", "content": prompt}]
         if self.sdk == "openai":
-            # extra_body: `max_completion_tokens` is what current models expect, and older
-            # SDK releases have no keyword argument for it.
+            # extra_body: `max_completion_tokens` is what OpenAI's current models expect,
+            # `max_tokens` what compatible servers read, and OpenAI rejects both together.
+            # Older SDK releases also have no keyword argument for the newer names.
+            cap = "max_tokens" if os.environ.get("OPENAI_BASE_URL") else "max_completion_tokens"
+            extra = {cap: MAX_TOKENS}
+            if stream:
+                extra["stream_options"] = {"include_usage": True}
             reply = self.client.chat.completions.create(
-                model=self.model, messages=messages, extra_body={"max_completion_tokens": MAX_TOKENS})
-            text = reply.choices[0].message.content or ""
-            used = (reply.usage.prompt_tokens, reply.usage.completion_tokens) if reply.usage else (0, 0)
+                model=self.model, messages=messages, stream=stream, extra_body=extra)
+            if stream:
+                text, used = "", (0, 0)
+                for chunk in reply:
+                    if chunk.choices:
+                        text += chunk.choices[0].delta.content or ""
+                    usage = getattr(chunk, "usage", None)  # an extra field on older SDKs
+                    if usage:
+                        usage = usage if isinstance(usage, dict) else usage.model_dump()
+                        used = (usage["prompt_tokens"], usage["completion_tokens"])
+            else:
+                text = reply.choices[0].message.content or ""
+                used = (reply.usage.prompt_tokens, reply.usage.completion_tokens) if reply.usage else (0, 0)
         else:
             extra = {"thinking": {"type": "disabled"}} if self.model == PROVIDERS["anthropic"]["model"] else None
-            reply = self.client.messages.create(
-                model=self.model, max_tokens=MAX_TOKENS, messages=messages, extra_body=extra)
+            request = {"model": self.model, "max_tokens": MAX_TOKENS, "messages": messages, "extra_body": extra}
+            if stream:
+                with self.client.messages.stream(**request) as events:
+                    reply = events.get_final_message()
+            else:
+                reply = self.client.messages.create(**request)
             text = "".join(block.text for block in reply.content if block.type == "text")
             used = (reply.usage.input_tokens, reply.usage.output_tokens)
         if self.live_calls > before:
@@ -94,7 +116,7 @@ class Probe:
         colour = self.ask("Reply with one word: a colour.")       # step 1
         words = count_words(colour)                               # step 2
         animal = self.ask(third_prompt)                           # step 3
-        fruit = self.ask("Reply with one word: a fruit.")         # step 4
+        fruit = self.ask("Reply with one word: a fruit.", stream=True)  # step 4
         return [colour, words, animal, fruit]
 
 
@@ -147,6 +169,12 @@ def check_provider(sdk: str, model: str, fake: bool, workdir: Path) -> tuple:
           run.forked_at == 3 and run.replayed == 2 and probe.live_calls - before == 2,
           f"forked at step {run.forked_at}, {run.replayed} replayed, {probe.live_calls - before} live API calls "
           "(expected 3, 2 and 2)")
+
+    # The forked run left a recording of its own: step 4 in it is a stream that really ran.
+    streamed = forkpoint.load_cassette(cassette)[1][-1]["response"]
+    check("the streamed step is recorded as a complete event stream",
+          "data:" in streamed.get("text", "") and ("[DONE]" if sdk == "openai" else "message_stop") in streamed["text"],
+          f"{streamed.get('text', '').count('data:')} server-sent events")
 
     files = sorted(workdir.glob(f"{sdk}*.jsonl"))  # the forked run and the .prev copy of the first
     problems = [p for path in files for p in leaks(path, probe.key)]

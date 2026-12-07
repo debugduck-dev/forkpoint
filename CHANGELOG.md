@@ -27,7 +27,15 @@ First release.
   bodies, tool arguments and responses.
 - `forkpoint.testing.FakeLLM`, a scripted in-process stand-in for both APIs.
 - `examples/demo.py` (no key needed) and `examples/real_check.py` (a checklist against the
-  real APIs with your own key, or `--fake`).
+  real APIs with your own key, against a local compatible server such as Ollama, or
+  `--fake`).
+
+### Verification
+
+- 2026-12-07: `examples/real_check.py`, streaming included, passed through the `openai`
+  3.65.0 and `anthropic` 2.17.0 SDKs against a local Ollama 0.40.21 server
+  (`smollm2:135m`). forkpoint has not yet been run against OpenAI's or Anthropic's hosted
+  APIs.
 
 ### Supported versions
 
